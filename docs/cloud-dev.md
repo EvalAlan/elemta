@@ -33,6 +33,20 @@ Everything else is bound to 127.0.0.1 on the server:
 - LMTP
 - ManageSieve
 
+The admin console is also published, plain HTTP, on 127.0.0.1:18025
+(`ELEMTA_ADMIN_LOCAL_PORT`), so it can be served on a tailnet. With the host
+on Tailscale:
+
+```
+sudo tailscale serve --bg --https=8025 http://127.0.0.1:18025
+```
+
+then open `https://<node>.<tailnet>.ts.net:8025`. Tailscale terminates TLS
+with the node's certificate and only tailnet members can connect, so 8025
+stays closed on the public interface. The console sees connections as coming
+from the Docker gateway, so sign-in throttling counts every tailnet user as
+one address.
+
 Reach any of them over SSH, for example:
 
 ```
