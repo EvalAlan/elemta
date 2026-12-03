@@ -120,7 +120,7 @@ func TestCalDAV(t *testing.T) {
 	// which is how the webmail finds it.
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
 	evPath := davCalendarHome + "events/client-name.ics"
-	co, err := cl.PutCalendarObject(ctx, evPath, davEvent("uid-1@test", "Planning from phone", start))
+	co, err := cl.PutCalendarObject(ctx, evPath, davEvent("uid-1@test", "Planning from phone", start), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestCardDAV(t *testing.T) {
 	card.SetValue(vcard.FieldFormattedName, "Ana Phone")
 	card.SetValue(vcard.FieldEmail, "ana@example.com")
 	p := books[0].Path + "card-1.vcf"
-	if _, err := cl.PutAddressObject(ctx, p, card); err != nil {
+	if _, err := cl.PutAddressObject(ctx, p, card, nil); err != nil {
 		t.Fatal(err)
 	}
 	if o := h.store.objects[CollContacts]["card-1"]; o.Name != "" || o.Title != "Ana Phone" {

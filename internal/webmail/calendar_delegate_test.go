@@ -219,7 +219,7 @@ func TestCalDAVNoShareNoCalendar(t *testing.T) {
 	if _, err := cl.GetCalendarObject(context.Background(), sharedDAVPath+"x.ics"); err == nil {
 		t.Fatal("reached a calendar with no share")
 	}
-	if _, err := cl.PutCalendarObject(context.Background(), sharedDAVPath+"x.ics", davEvent("x@t", "s", time.Now().UTC())); err == nil {
+	if _, err := cl.PutCalendarObject(context.Background(), sharedDAVPath+"x.ics", davEvent("x@t", "s", time.Now().UTC()), nil); err == nil {
 		t.Fatal("wrote to a calendar with no share")
 	}
 }
@@ -279,10 +279,10 @@ func TestCalDAVViewCantWrite(t *testing.T) {
 	r := newSharedRig(t, accessView)
 	r.put(t, sharedEventObject("open-1", "Board review", ""))
 	cl := sharedDAV(t, r)
-	if _, err := cl.PutCalendarObject(context.Background(), sharedDAVPath+"new.ics", davEvent("new@t", "Mine", time.Now().UTC())); err == nil {
+	if _, err := cl.PutCalendarObject(context.Background(), sharedDAVPath+"new.ics", davEvent("new@t", "Mine", time.Now().UTC()), nil); err == nil {
 		t.Error("put succeeded")
 	}
-	if err := cl.RemoveAll(context.Background(), sharedDAVPath+"open-1.ics"); err == nil {
+	if err := cl.RemoveAll(context.Background(), sharedDAVPath+"open-1.ics", nil); err == nil {
 		t.Error("delete succeeded")
 	}
 	if objs, _ := r.owner.Objects(context.Background(), CollCalendar); len(objs) != 1 {
@@ -295,7 +295,7 @@ func TestCalDAVEditWritesButNotGuests(t *testing.T) {
 	r.put(t, sharedEventObject("meeting-1", "Standup", "ATTENDEE:mailto:guest@example.org\r\n"))
 	cl := sharedDAV(t, r)
 	ctx := context.Background()
-	if _, err := cl.PutCalendarObject(ctx, sharedDAVPath+"plain.ics", davEvent("plain@t", "Plain", time.Now().UTC())); err != nil {
+	if _, err := cl.PutCalendarObject(ctx, sharedDAVPath+"plain.ics", davEvent("plain@t", "Plain", time.Now().UTC()), nil); err != nil {
 		t.Fatal(err)
 	}
 	theirs, _ := r.owner.Objects(ctx, CollCalendar)
@@ -307,10 +307,10 @@ func TestCalDAVEditWritesButNotGuests(t *testing.T) {
 	att := ical.NewProp(ical.PropAttendee)
 	att.Value = "mailto:guest@example.org"
 	guests.Children[0].Props.Add(att)
-	if _, err := cl.PutCalendarObject(ctx, sharedDAVPath+"g.ics", guests); err == nil {
+	if _, err := cl.PutCalendarObject(ctx, sharedDAVPath+"g.ics", guests, nil); err == nil {
 		t.Error("added a guest")
 	}
-	if err := cl.RemoveAll(ctx, sharedDAVPath+"meeting-1.ics"); err == nil {
+	if err := cl.RemoveAll(ctx, sharedDAVPath+"meeting-1.ics", nil); err == nil {
 		t.Error("deleted a meeting with guests")
 	}
 }
@@ -318,7 +318,7 @@ func TestCalDAVEditWritesButNotGuests(t *testing.T) {
 func TestCalDAVDelegateMayChangeMeetings(t *testing.T) {
 	r := newSharedRig(t, accessDelegate)
 	r.put(t, sharedEventObject("meeting-1", "Standup", "ATTENDEE:mailto:guest@example.org\r\n"))
-	if err := sharedDAV(t, r).RemoveAll(context.Background(), sharedDAVPath+"meeting-1.ics"); err != nil {
+	if err := sharedDAV(t, r).RemoveAll(context.Background(), sharedDAVPath+"meeting-1.ics", nil); err != nil {
 		t.Fatal(err)
 	}
 }
