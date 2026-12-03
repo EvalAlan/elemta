@@ -48,7 +48,11 @@ services:
       - ./.secrets/cloud/dkim:/app/dkim:ro
 
   elemta-admin:
-    ports: !override []
+    # Loopback only, for `tailscale serve` (docs/cloud-dev.md): the tailnet
+    # proxy terminates HTTPS with the node's own certificate, which Caddy's
+    # :8025 site can't present because it only holds the public mail names.
+    ports: !override
+      - "127.0.0.1:${ELEMTA_ADMIN_LOCAL_PORT:-18025}:8025"
     environment:
       - ELEMTA_DEV_CERT=false
       - ELEMTA_DEMO_DATA=false
