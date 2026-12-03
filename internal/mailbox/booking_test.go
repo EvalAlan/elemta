@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/EvalAlan/elemta/internal/mailpolicy"
 )
@@ -27,7 +28,18 @@ func newBookingRig(t *testing.T, booking string) *bookingRig {
 	return &bookingRig{sieveRig: r, domain: domain, organizer: "dana@" + domain}
 }
 
-const bookingStart = "20261201T090000Z"
+// bookingDay is a month out, not a fixed date: a room publishes free/busy only
+// from a day ago to six months ahead, so a booking on a date that has passed
+// is left out and the free/busy checks fail once the calendar catches up.
+var bookingDate = time.Now().UTC().AddDate(0, 0, 30)
+
+var bookingDay = bookingDate.Format("20060102")
+
+// bookingDayPlus is the day n days after bookingDay, for the tests that need
+// a later day: the next, or two weeks on inside a weekly series.
+func bookingDayPlus(n int) string { return bookingDate.AddDate(0, 0, n).Format("20060102") }
+
+var bookingStart = bookingDay + "T090000Z"
 
 func invitation(method, uid, organizer, start, end, extra string) string {
 	cal := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//t//EN\r\nMETHOD:" + method + "\r\nBEGIN:VEVENT\r\nUID:" + uid +
@@ -69,7 +81,7 @@ func (r *bookingRig) lastAnswer() string {
 
 func TestRoomBooksAndAnswers(t *testing.T) {
 	r := newBookingRig(t, mailpolicy.BookingAuto)
-	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, "20261201T100000Z", ""))
+	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, bookingDay+"T100000Z", ""))
 	if r.booked() != 1 {
 		t.Fatalf("%d bookings", r.booked())
 	}
@@ -91,9 +103,9 @@ func TestRoomBooksAndAnswers(t *testing.T) {
 
 func TestRoomDeclinesWhenTaken(t *testing.T) {
 	r := newBookingRig(t, mailpolicy.BookingAuto)
-	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, "20261201T100000Z", ""))
+	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, bookingDay+"T100000Z", ""))
 	other := "lee@" + r.domain
-	r.send(other, invitation("REQUEST", "b@t", other, "20261201T093000Z", "20261201T103000Z", ""))
+	r.send(other, invitation("REQUEST", "b@t", other, bookingDay+"T093000Z", bookingDay+"T103000Z", ""))
 	if r.booked() != 1 {
 		t.Fatalf("%d bookings", r.booked())
 	}
@@ -101,7 +113,7 @@ func TestRoomDeclinesWhenTaken(t *testing.T) {
 		t.Fatalf("reply:\n%s", r.lastAnswer())
 	}
 	// Touching is not overlapping: back-to-back meetings are normal.
-	r.send(other, invitation("REQUEST", "c@t", other, "20261201T100000Z", "20261201T110000Z", ""))
+	r.send(other, invitation("REQUEST", "c@t", other, bookingDay+"T100000Z", bookingDay+"T110000Z", ""))
 	if r.booked() != 2 {
 		t.Fatalf("%d bookings", r.booked())
 	}
@@ -109,9 +121,9 @@ func TestRoomDeclinesWhenTaken(t *testing.T) {
 
 func TestRoomDeclinesARecurringClash(t *testing.T) {
 	r := newBookingRig(t, mailpolicy.BookingAuto)
-	r.send(r.organizer, invitation("REQUEST", "single@t", r.organizer, "20261215T090000Z", "20261215T100000Z", ""))
+	r.send(r.organizer, invitation("REQUEST", "single@t", r.organizer, bookingDayPlus(14)+"T090000Z", bookingDayPlus(14)+"T100000Z", ""))
 	other := "lee@" + r.domain
-	r.send(other, invitation("REQUEST", "weekly@t", other, bookingStart, "20261201T100000Z", "RRULE:FREQ=WEEKLY;COUNT=5\r\n"))
+	r.send(other, invitation("REQUEST", "weekly@t", other, bookingStart, bookingDay+"T100000Z", "RRULE:FREQ=WEEKLY;COUNT=5\r\n"))
 	if r.booked() != 1 || !strings.Contains(r.lastAnswer(), "DECLINED") {
 		t.Fatalf("%d bookings, reply:\n%s", r.booked(), r.lastAnswer())
 	}
@@ -125,7 +137,7 @@ func TestRoomCantBeDoubleBooked(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r.send(r.organizer, invitation("REQUEST", fmt.Sprintf("race-%d@t", i), r.organizer, bookingStart, "20261201T100000Z", ""))
+			r.send(r.organizer, invitation("REQUEST", fmt.Sprintf("race-%d@t", i), r.organizer, bookingStart, bookingDay+"T100000Z", ""))
 		}()
 	}
 	wg.Wait()
@@ -136,8 +148,8 @@ func TestRoomCantBeDoubleBooked(t *testing.T) {
 
 func TestOrganizerMovesTheirBooking(t *testing.T) {
 	r := newBookingRig(t, mailpolicy.BookingAuto)
-	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, "20261201T100000Z", ""))
-	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, "20261201T093000Z", "20261201T103000Z", "SEQUENCE:1\r\n"))
+	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, bookingDay+"T100000Z", ""))
+	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingDay+"T093000Z", bookingDay+"T103000Z", "SEQUENCE:1\r\n"))
 	if r.booked() != 1 || !strings.Contains(r.lastAnswer(), "ACCEPTED") {
 		t.Fatalf("%d bookings, reply:\n%s", r.booked(), r.lastAnswer())
 	}
@@ -149,7 +161,7 @@ func TestOrganizerMovesTheirBooking(t *testing.T) {
 		t.Fatalf("a stored object isn't an iTIP message:\n%s", entries[0].obj.Data)
 	}
 	before := len(r.submit.messages())
-	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, "20261201T140000Z", "20261201T150000Z", ""))
+	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingDay+"T140000Z", bookingDay+"T150000Z", ""))
 	entries, _ = r.e.bookings(context.Background(), r.a.ID)
 	if strings.Contains(string(entries[0].obj.Data), "140000Z") || len(r.submit.messages()) != before {
 		t.Fatal("an old copy of the invitation changed the booking")
@@ -159,17 +171,17 @@ func TestOrganizerMovesTheirBooking(t *testing.T) {
 // A UID travels in every invitation, so knowing one proves nothing.
 func TestOnlyTheOrganizerChangesABooking(t *testing.T) {
 	r := newBookingRig(t, mailpolicy.BookingAuto)
-	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, "20261201T100000Z", ""))
+	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, bookingDay+"T100000Z", ""))
 	other := "lee@" + r.domain
-	r.send(other, invitation("REQUEST", "a@t", other, "20261202T090000Z", "20261202T100000Z", "SEQUENCE:5\r\n"))
+	r.send(other, invitation("REQUEST", "a@t", other, bookingDayPlus(1)+"T090000Z", bookingDayPlus(1)+"T100000Z", "SEQUENCE:5\r\n"))
 	if !strings.Contains(r.lastAnswer(), "DECLINED") {
 		t.Fatalf("reply:\n%s", r.lastAnswer())
 	}
-	r.send(other, invitation("CANCEL", "a@t", other, bookingStart, "20261201T100000Z", ""))
+	r.send(other, invitation("CANCEL", "a@t", other, bookingStart, bookingDay+"T100000Z", ""))
 	if r.booked() != 1 {
 		t.Fatal("someone else cancelled the booking")
 	}
-	r.send(r.organizer, invitation("CANCEL", "a@t", r.organizer, bookingStart, "20261201T100000Z", ""))
+	r.send(r.organizer, invitation("CANCEL", "a@t", r.organizer, bookingStart, bookingDay+"T100000Z", ""))
 	if r.booked() != 0 {
 		t.Fatal("the organizer couldn't cancel")
 	}
@@ -188,7 +200,7 @@ func TestOutsidersCantBook(t *testing.T) {
 		{"dana@" + r.domain, "mallory@evil.example"},
 		{"", "dana@" + r.domain},
 	} {
-		r.send(tc[0], invitation("REQUEST", "x@t", tc[1], bookingStart, "20261201T100000Z", ""))
+		r.send(tc[0], invitation("REQUEST", "x@t", tc[1], bookingStart, bookingDay+"T100000Z", ""))
 	}
 	if r.booked() != 0 || len(r.submit.messages()) != 0 {
 		t.Fatalf("%d bookings, %d replies", r.booked(), len(r.submit.messages()))
@@ -200,7 +212,7 @@ func TestOutsidersCantBook(t *testing.T) {
 
 func TestManualRoomWaitsForItsDelegate(t *testing.T) {
 	r := newBookingRig(t, mailpolicy.BookingManual)
-	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, "20261201T100000Z", ""))
+	r.send(r.organizer, invitation("REQUEST", "a@t", r.organizer, bookingStart, bookingDay+"T100000Z", ""))
 	if r.booked() != 0 || r.count("INBOX") != 1 || len(r.submit.messages()) != 0 {
 		t.Fatalf("%d bookings, %d in the inbox, %d replies", r.booked(), r.count("INBOX"), len(r.submit.messages()))
 	}
@@ -209,7 +221,7 @@ func TestManualRoomWaitsForItsDelegate(t *testing.T) {
 func TestAPersonIsntBooked(t *testing.T) {
 	r := newSieveRig(t)
 	organizer := "dana@" + r.a.Address[strings.LastIndexByte(r.a.Address, '@')+1:]
-	if err := r.deliver(organizer, "", invitation("REQUEST", "a@t", organizer, bookingStart, "20261201T100000Z", "")); err != nil {
+	if err := r.deliver(organizer, "", invitation("REQUEST", "a@t", organizer, bookingStart, bookingDay+"T100000Z", "")); err != nil {
 		t.Fatal(err)
 	}
 	if n := r.count("INBOX"); n != 1 || len(r.submit.messages()) != 0 {
@@ -255,7 +267,7 @@ func TestPutResourceRules(t *testing.T) {
 func TestRoomActsOnlyOnAVerifiedSender(t *testing.T) {
 	r := newBookingRig(t, mailpolicy.BookingAuto)
 	request := func(uid string) string {
-		return strings.SplitN(invitation("REQUEST", uid, r.organizer, bookingStart, "20261201T100000Z", ""), "\r\n", 2)[1]
+		return strings.SplitN(invitation("REQUEST", uid, r.organizer, bookingStart, bookingDay+"T100000Z", ""), "\r\n", 2)[1]
 	}
 	for name, raw := range map[string]string{
 		"no verdict":   request("u1@t"),
@@ -276,7 +288,7 @@ func TestRoomActsOnlyOnAVerifiedSender(t *testing.T) {
 		t.Fatal("a DMARC-verified colleague couldn't book")
 	}
 	// And a forged cancellation of that booking does nothing.
-	cancel := strings.SplitN(invitation("CANCEL", "u6@t", r.organizer, bookingStart, "20261201T100000Z", ""), "\r\n", 2)[1]
+	cancel := strings.SplitN(invitation("CANCEL", "u6@t", r.organizer, bookingStart, bookingDay+"T100000Z", ""), "\r\n", 2)[1]
 	r.send(r.organizer, mailpolicy.SenderVerifiedHeader+": none\r\n"+cancel)
 	if r.booked() != 1 {
 		t.Fatal("an unverified cancellation removed the booking")
