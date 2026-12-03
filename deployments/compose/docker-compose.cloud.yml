@@ -65,7 +65,16 @@ services:
       # Caddy, as for the webmail below, so the console sees who is really
       # connecting. It's here rather than in the configuration because that is
       # kept across deploys.
-      - ELEMTA_API_TRUSTED_PROXIES=${ELEMTA_CADDY_IP:-10.253.53.80}/32
+      #
+      # And the network's gateway, which is what `tailscale serve` on the host
+      # connects from: Docker masquerades only the host's own connections to a
+      # published port to it, and drops remote traffic to loopback. Without it
+      # every tailnet user is one address to the login throttle and the abuse
+      # engine, so one person's mistyped code locks everyone out, and audit
+      # entries name the gateway. tailscale serve replaces X-Forwarded-For with
+      # the tailnet address rather than appending to it, so a client can't
+      # supply its own. Set ELEMTA_HOST_GATEWAY_IP if ELEMTA_DEV_DNS_SUBNET moves.
+      - ELEMTA_API_TRUSTED_PROXIES=${ELEMTA_CADDY_IP:-10.253.53.80}/32 ${ELEMTA_HOST_GATEWAY_IP:-10.253.53.1}/32
       # Places sign-ins for the Abuse page's alerts; cloud-deploy.sh fetches it.
       - ELEMTA_GEOIP_DB=/app/geoip/dbip-city-lite.mmdb
     volumes:

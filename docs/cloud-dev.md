@@ -43,9 +43,13 @@ sudo tailscale serve --bg --https=8025 http://127.0.0.1:18025
 
 then open `https://<node>.<tailnet>.ts.net:8025`. Tailscale terminates TLS
 with the node's certificate and only tailnet members can connect, so 8025
-stays closed on the public interface. The console sees connections as coming
-from the Docker gateway, so sign-in throttling counts every tailnet user as
-one address.
+stays closed on the public interface. tailscale serve connects from the
+Docker network's gateway and sets `X-Forwarded-For` to the visitor's tailnet
+address. The console trusts that gateway (`ELEMTA_HOST_GATEWAY_IP`, default
+10.253.53.1), so sign-in throttling, abuse blocks and the audit log see each
+tailnet user's own 100.x address. If you change `ELEMTA_DEV_DNS_SUBNET`, set
+`ELEMTA_HOST_GATEWAY_IP` to the new network's gateway
+(`docker network inspect elemta_elemta_network`).
 
 Reach any of them over SSH, for example:
 
