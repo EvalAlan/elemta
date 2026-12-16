@@ -148,7 +148,10 @@ serve)
     init
     replicate
     mkdir -p /var/lib/openldap/run
-    chown ldap:ldap /var/lib/openldap/run
+    # Alpine assigns the ldap user's uid when the package installs, so a
+    # rebuild can move it (100 -> 101 in December 2026) and leave an existing
+    # directory owned by a uid slapd no longer runs as. Re-own on every start.
+    chown -R ldap:ldap "$conf" "$data" /var/lib/openldap/run
     # slapd sizes its connection table to the open-file limit. Docker gives
     # containers about a million; containerd as k3s runs it gives ~a billion,
     # and slapd is killed for memory before it starts. A directory needs a

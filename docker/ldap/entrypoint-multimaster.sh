@@ -131,7 +131,8 @@ case "${1:-serve}" in
 serve)
     init
     mkdir -p /var/lib/openldap/run
-    chown ldap:ldap /var/lib/openldap/run
+    # A rebuild can move the ldap user's uid; see entrypoint.sh.
+    chown -R ldap:ldap "$conf" "$data" /var/lib/openldap/run
     # -d keeps slapd in the foreground for the container; 0 logs nothing
     # beyond start-up failures, as before. LDAP_DEBUG=256 logs every operation.
     exec slapd -d "${LDAP_DEBUG:-0}" -u ldap -g ldap -F "$conf" -h "ldap:/// ldapi:///"
