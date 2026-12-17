@@ -13,8 +13,13 @@ package mailbox
 // this existed until the backfill reaches it.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"html"
 	"io"
 	"regexp"
@@ -38,6 +43,26 @@ var indexedHeaders = map[string]string{
 	"content-type": "hdr_content_type",
 }
 
+// idHeaders are the Message-ID fields, indexed like indexedHeaders. The
+// webmail finds an open message's conversation by searching them, in the
+// folder and in Sent and Archive, on every open; scanning a 3,300-message
+// inbox for that took about 400 ms. Their columns came later than the
+// others, so a row's columns stay NULL until the backfill fills them from its
+// stored header block, and until then the row is matched by scanning.
+var idHeaders = map[string]string{
+	"message-id": "hdr_message_id", "references": "hdr_references", "in-reply-to": "hdr_in_reply_to",
+}
+
+// headerColumn is the index column for a header field, if it has one.
+func headerColumn(field string) (col string, isID, ok bool) {
+	field = strings.ToLower(field)
+	if col, ok := indexedHeaders[field]; ok {
+		return col, false, true
+	}
+	col, ok = idHeaders[field]
+	return col, true, ok
+}
+
 // searchText is what a message contributes to the index. It isn't part of
 // the stored summary data (gob skips unexported fields).
 type searchText struct {
@@ -48,17 +73,19 @@ type searchText struct {
 func indexHeaders(h textproto.Header) map[string]string {
 	mh := mail.Header{Header: message.Header{Header: h}}
 	out := map[string]string{}
-	for field := range indexedHeaders {
-		var vals []string
-		fields := mh.FieldsByKey(field)
-		for fields.Next() {
-			v, err := fields.Text()
-			if err != nil {
-				v = fields.Value()
+	for _, set := range []map[string]string{indexedHeaders, idHeaders} {
+		for field := range set {
+			var vals []string
+			fields := mh.FieldsByKey(field)
+			for fields.Next() {
+				v, err := fields.Text()
+				if err != nil {
+					v = fields.Value()
+				}
+				vals = append(vals, v)
 			}
-			vals = append(vals, v)
+			out[field] = strings.ToLower(strings.Join(vals, "\n"))
 		}
-		out[field] = strings.ToLower(strings.Join(vals, "\n"))
 	}
 	return out
 }
@@ -162,8 +189,10 @@ func bodyLeafKey(pattern string, text bool) string {
 // answer.
 func collectLeaves(c *imap.SearchCriteria, out map[string]func() []leafQuery) {
 	for _, f := range c.Header {
-		col, ok := indexedHeaders[strings.ToLower(f.Key)]
-		if !ok {
+		col, isID, ok := headerColumn(f.Key)
+		// An empty value asks whether the field is present, which an ILIKE
+		// on the joined values can't tell; the scan answers it.
+		if !ok || (isID && f.Value == "") {
 			continue
 		}
 		value := f.Value
@@ -213,14 +242,30 @@ func (e *Engine) searchIndex(ctx context.Context, folder int64, c *imap.SearchCr
 	}
 	hits := &indexHits{leaves: map[string]map[uint32]bool{}, unindexed: map[uint32]bool{}}
 	rows, err := e.DB.QueryContext(ctx, `SELECT m.uid FROM mailbox_messages m LEFT JOIN mailbox_summaries s ON s.body=m.body AND s.version=$2
-WHERE m.folder=$1 AND s.body IS NULL`, folder, summaryVersion)
+WHERE m.folder=$1 AND (s.body IS NULL OR ($3 AND s.hdr_message_id IS NULL))`, folder, summaryVersion, usesIDHeaders(leaves))
 	if err != nil {
 		return nil, err
 	}
 	if err := collectUIDs(rows, hits.unindexed); err != nil {
 		return nil, err
 	}
+	// Header leaves are one ILIKE each over the folder's rows; a conversation
+	// search has up to 36 of them, so they share one pass.
+	var headerKeys []string
+	for key := range leaves {
+		if strings.HasPrefix(key, "h\x00") {
+			headerKeys = append(headerKeys, key)
+		}
+	}
+	if len(headerKeys) > 1 {
+		if err := e.headerLeaves(ctx, folder, leaves, headerKeys, hits); err != nil {
+			return nil, err
+		}
+	}
 	for key, build := range leaves {
+		if _, done := hits.leaves[key]; done {
+			continue
+		}
 		set := map[uint32]bool{}
 		for _, q := range build() {
 			// #nosec G202 -- cond is one of the fixed fragments above; values are parameters
@@ -236,6 +281,138 @@ WHERE m.folder=$2 AND `+q.cond, append([]any{summaryVersion, folder}, q.args...)
 		hits.leaves[key] = set
 	}
 	return hits, nil
+}
+
+// headerLeaves answers several header leaves with one query, which returns
+// each matching row with a column per leaf. Every header leaf is a single
+// condition with its value as $3.
+func (e *Engine) headerLeaves(ctx context.Context, folder int64, leaves map[string]func() []leafQuery, keys []string, hits *indexHits) error {
+	conds := make([]string, len(keys))
+	args := []any{summaryVersion, folder}
+	for i, key := range keys {
+		q := leaves[key]()[0]
+		conds[i] = "COALESCE(" + strings.ReplaceAll(q.cond, "$3", fmt.Sprintf("$%d", 3+i)) + ",false)"
+		args = append(args, q.args...)
+		hits.leaves[key] = map[uint32]bool{}
+	}
+	// #nosec G202 -- conds are the fixed fragments of collectLeaves; values are parameters
+	rows, err := e.DB.QueryContext(ctx, `SELECT m.uid,`+strings.Join(conds, ",")+` FROM mailbox_messages m
+JOIN mailbox_summaries s ON s.body=m.body AND s.version=$1 WHERE m.folder=$2 AND (`+strings.Join(conds, " OR ")+`)`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	matched := make([]bool, len(keys))
+	dest := make([]any, len(keys)+1)
+	var uid uint32
+	dest[0] = &uid
+	for i := range matched {
+		dest[i+1] = &matched[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(dest...); err != nil {
+			return err
+		}
+		for i, key := range keys {
+			if matched[i] {
+				hits.leaves[key][uid] = true
+			}
+		}
+	}
+	return rows.Err()
+}
+
+// usesIDHeaders reports whether any leaf is answered from an idHeaders
+// column, whose rows may not be filled yet.
+func usesIDHeaders(leaves map[string]func() []leafQuery) bool {
+	for key := range leaves {
+		parts := strings.SplitN(key, "\x00", 3)
+		if len(parts) == 3 && parts[0] == "h" {
+			if _, ok := idHeaders[parts[1]]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// idHeadersTodo lists summaries whose idHeaders columns aren't filled yet,
+// from start onwards in key order, or before start when wrapped is set.
+func (e *Engine) idHeadersTodo(ctx context.Context, wrapped bool, limit int, start string) ([]Message, error) {
+	cmp := ">="
+	if wrapped {
+		cmp = "<"
+	}
+	// #nosec G202 -- cmp is one of two fixed operators
+	rows, err := e.DB.QueryContext(ctx, `SELECT s.body,b.size,b.checksum FROM mailbox_summaries s JOIN mailbox_bodies b ON b.key=s.body
+WHERE s.hdr_message_id IS NULL AND s.version=$1 AND s.body`+cmp+`$3 ORDER BY s.body LIMIT $2`, summaryVersion, limit, start)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		if err := rows.Scan(&m.Body, &m.Size, &m.Checksum); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// BackfillIDHeaders fills the idHeaders columns of summaries stored before
+// they existed, at most limit of them, and reports how many it filled. It
+// reads the header block kept in the summary, so the body is fetched only
+// for the rare message whose header was too large to keep.
+func (e *Engine) BackfillIDHeaders(ctx context.Context, limit int) (int, error) {
+	var seed [16]byte
+	if _, err := rand.Read(seed[:]); err != nil {
+		return 0, err
+	}
+	start := hex.EncodeToString(seed[:])
+	todo, err := e.idHeadersTodo(ctx, false, limit, start)
+	if err != nil {
+		return 0, err
+	}
+	if len(todo) < limit {
+		more, err := e.idHeadersTodo(ctx, true, limit-len(todo), start)
+		if err != nil {
+			return 0, err
+		}
+		todo = append(todo, more...)
+	}
+	n := 0
+	var errs []error
+	for _, m := range todo {
+		got, err := e.Summaries(ctx, []Message{m})
+		if err != nil {
+			return n, err
+		}
+		var block []byte
+		if s := got[m.Body]; s != nil {
+			block = s.Header
+		}
+		if block == nil {
+			raw, err := e.Read(ctx, m)
+			if err != nil && !errors.Is(err, ErrTooLarge) {
+				errs = append(errs, fmt.Errorf("read %s: %w", m.Body, err))
+				continue
+			}
+			block = raw
+		}
+		h, err := textproto.ReadHeader(bufio.NewReader(bytes.NewReader(block)))
+		if err != nil {
+			h = textproto.Header{}
+		}
+		vals := indexHeaders(h)
+		if _, err := e.DB.ExecContext(ctx, `UPDATE mailbox_summaries SET hdr_message_id=$2,hdr_references=$3,hdr_in_reply_to=$4
+WHERE body=$1 AND hdr_message_id IS NULL`, m.Body, vals["message-id"], vals["references"], vals["in-reply-to"]); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
 }
 
 func collectUIDs(rows interface {

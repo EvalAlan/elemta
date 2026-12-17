@@ -105,3 +105,111 @@ func TestSearchUsesIndex(t *testing.T) {
 		t.Errorf("unindexed header search = %s", got)
 	}
 }
+
+// The webmail finds a conversation by searching Message-Id, References and
+// In-Reply-To. Those leaves come from the index, without reading bodies or
+// header blocks; mail stored before the columns existed is found by scanning
+// until BackfillIDHeaders fills its row from the stored header block.
+func TestConversationSearchUsesIndex(t *testing.T) {
+	e, a := isolatedTestEngine(t)
+	ctx := context.Background()
+	msgs := []string{
+		"Message-Id: <root@example.com>\r\nSubject: Plans\r\n\r\nfirst\r\n",
+		"Message-Id: <reply@example.com>\r\nIn-Reply-To: <root@example.com>\r\nReferences: <root@example.com>\r\nSubject: Re: Plans\r\n\r\nsecond\r\n",
+		"Message-Id: <other@example.com>\r\nIn-Reply-To: <Root@Example.com>\r\nSubject: Re: Plans\r\n\r\nno References\r\n",
+		"Message-Id: <unrelated@example.com>\r\nSubject: Other\r\n\r\nthird\r\n",
+	}
+	for _, raw := range msgs {
+		if _, err := e.Append(ctx, a.ID, "INBOX", []byte(raw), nil, time.Now(), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counter := &countingBodies{BodyStore: e.Bodies}
+	e.Bodies = counter
+	_, addr, _ := startTestService(t, e, a)
+	c, err := imapclient.DialInsecure(addr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.Login(a.Address, "testpass").Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Select("INBOX", nil).Wait(); err != nil {
+		t.Fatal(err)
+	}
+	// The webmail's conversation criteria for one Message-ID.
+	conv := func(id string) *imap.SearchCriteria {
+		leaf := func(k string) imap.SearchCriteria {
+			return imap.SearchCriteria{Header: []imap.SearchCriteriaHeaderField{{Key: k, Value: id}}}
+		}
+		return &imap.SearchCriteria{Or: [][2]imap.SearchCriteria{{leaf("Message-Id"), {Or: [][2]imap.SearchCriteria{{leaf("References"), leaf("In-Reply-To")}}}}}}
+	}
+	search := func(crit *imap.SearchCriteria) string {
+		t.Helper()
+		data, err := c.UIDSearch(crit, nil).Wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(data.AllUIDs())
+	}
+	check := func(stage string) {
+		t.Helper()
+		if got := search(conv("<root@example.com>")); got != "[1 2 3]" {
+			t.Errorf("%s: conversation of root = %s, want [1 2 3]", stage, got)
+		}
+		if got := search(conv("<unrelated@example.com>")); got != "[4]" {
+			t.Errorf("%s: conversation of unrelated = %s, want [4]", stage, got)
+		}
+		if got := search(&imap.SearchCriteria{Header: []imap.SearchCriteriaHeaderField{{Key: "In-Reply-To", Value: ""}}}); got != "[2 3]" {
+			t.Errorf("%s: In-Reply-To present = %s, want [2 3]", stage, got)
+		}
+	}
+	// answered reports whether the index answers every message for the
+	// conversation's leaves, so the matcher needs no header blocks.
+	var folder int64
+	if err := e.DB.QueryRow(`SELECT id FROM mailbox_folders WHERE account=$1 AND name='INBOX'`, a.ID).Scan(&folder); err != nil {
+		t.Fatal(err)
+	}
+	answered := func() bool {
+		t.Helper()
+		crit := conv("<root@example.com>")
+		hits, err := e.searchIndex(ctx, folder, crit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		header, _ := searchNeeds(crit, hits)
+		return hits != nil && len(hits.unindexed) == 0 && !header
+	}
+	check("indexed")
+	if !answered() {
+		t.Error("conversation search isn't answered by the index")
+	}
+	if n := counter.gets.Load(); n != 0 {
+		t.Errorf("indexed conversation searches read %d bodies", n)
+	}
+
+	// As stored before the columns existed.
+	if _, err := e.DB.Exec(`UPDATE mailbox_summaries SET hdr_message_id=NULL,hdr_references=NULL,hdr_in_reply_to=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	check("before backfill")
+	if answered() {
+		t.Error("rows without Message-ID columns were taken as indexed")
+	}
+	n, err := e.BackfillIDHeaders(ctx, 100)
+	if err != nil || n != len(msgs) {
+		t.Fatalf("BackfillIDHeaders = %d, %v; want %d", n, err, len(msgs))
+	}
+	if n, err := e.BackfillIDHeaders(ctx, 100); err != nil || n != 0 {
+		t.Errorf("second BackfillIDHeaders = %d, %v; want 0", n, err)
+	}
+	counter.gets.Store(0)
+	check("after backfill")
+	if !answered() {
+		t.Error("conversation search isn't answered by the index after the backfill")
+	}
+	if n := counter.gets.Load(); n != 0 {
+		t.Errorf("backfilled conversation searches read %d bodies", n)
+	}
+}

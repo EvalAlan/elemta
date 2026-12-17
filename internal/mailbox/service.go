@@ -370,6 +370,13 @@ func (s *Service) Run(ctx context.Context) error {
 					} else if done > 0 {
 						s.log.Info("mailbox summaries backfilled", "count", done)
 					}
+					// Filled from the stored header block, without reading
+					// bodies, so a larger batch costs about the same.
+					if done, err := s.engine.BackfillIDHeaders(ctx, n*10); err != nil && ctx.Err() == nil {
+						s.log.Warn("mailbox Message-ID index backfill failed", "error", err)
+					} else if done > 0 {
+						s.log.Info("mailbox Message-ID index backfilled", "count", done)
+					}
 				}
 				cancel()
 			}

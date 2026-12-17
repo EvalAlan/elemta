@@ -46,18 +46,36 @@ func (s *imapStore) CategoryUnread(ctx context.Context, folder string) (map[stri
 	}
 	out := map[string]int{}
 	for _, cat := range mailcategory.All {
-		c := &imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen, imap.FlagDeleted}}
-		categoryCriteria(c, cat)
-		data, err := s.c.UIDSearch(c, &imap.SearchOptions{ReturnCount: true}).Wait()
-		if err != nil {
-			return nil, fmt.Errorf("webmail: count %s: %w", cat.Name(), err)
+		out[cat.Name()] = 0
+	}
+	// One search for the unread mail and its flags, sorted into tabs here.
+	// A search per tab made the server scan the whole inbox five times on
+	// every page; on a 3,300-message inbox that was about 100 ms more.
+	data, err := s.c.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen, imap.FlagDeleted}}, nil).Wait()
+	if err != nil {
+		return nil, fmt.Errorf("webmail: count unread: %w", err)
+	}
+	uids := data.AllUIDs()
+	if len(uids) == 0 {
+		return out, nil
+	}
+	msgs, err := s.c.Fetch(imap.UIDSetNum(uids...), &imap.FetchOptions{UID: true, Flags: true}).Collect()
+	if err != nil {
+		return nil, fmt.Errorf("webmail: count unread: %w", err)
+	}
+	for _, m := range msgs {
+		// The same test as categoryCriteria: a message counts in every tab
+		// whose keyword it has, and in Primary when it has none.
+		primary := true
+		for _, cat := range mailcategory.All[1:] {
+			if slices.ContainsFunc(m.Flags, func(f imap.Flag) bool { return strings.EqualFold(string(f), cat.Keyword()) }) {
+				out[cat.Name()]++
+				primary = false
+			}
 		}
-		// Servers without ESEARCH ignore RETURN and send the UIDs.
-		n := int(data.Count)
-		if n == 0 {
-			n = len(data.AllUIDs())
+		if primary {
+			out[mailcategory.Primary.Name()]++
 		}
-		out[cat.Name()] = n
 	}
 	return out, nil
 }

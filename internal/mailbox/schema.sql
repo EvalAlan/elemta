@@ -64,6 +64,11 @@ ALTER TABLE mailbox_summaries ADD COLUMN IF NOT EXISTS hdr_subject TEXT NOT NULL
 ALTER TABLE mailbox_summaries ADD COLUMN IF NOT EXISTS body_tsv TSVECTOR;
 ALTER TABLE mailbox_summaries ADD COLUMN IF NOT EXISTS hdr_content_type TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS mailbox_summaries_body_tsv ON mailbox_summaries USING GIN (body_tsv);
+-- NULL until filled: rows from before these columns are scanned until the backfill reaches them.
+ALTER TABLE mailbox_summaries ADD COLUMN IF NOT EXISTS hdr_message_id TEXT;
+ALTER TABLE mailbox_summaries ADD COLUMN IF NOT EXISTS hdr_references TEXT;
+ALTER TABLE mailbox_summaries ADD COLUMN IF NOT EXISTS hdr_in_reply_to TEXT;
+CREATE INDEX IF NOT EXISTS mailbox_summaries_ids_todo ON mailbox_summaries(body) WHERE hdr_message_id IS NULL;
 CREATE TABLE IF NOT EXISTS mailbox_sieve_scripts (
  account TEXT NOT NULL REFERENCES mailbox_accounts(id), name TEXT NOT NULL,
  script TEXT NOT NULL, active BOOLEAN NOT NULL DEFAULT FALSE,
