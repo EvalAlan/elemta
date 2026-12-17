@@ -439,6 +439,47 @@ func TestIMAPStoreMarkTabRead(t *testing.T) {
 	}
 }
 
+// Tab unread counts match each tab's own search: read mail doesn't count,
+// a message counts in every tab whose keyword it has (in any case), and in
+// Primary only when it has none.
+func TestIMAPStoreCategoryUnread(t *testing.T) {
+	cfg := startIMAP(t)
+	st := dialTest(t, cfg)
+	ctx := context.Background()
+	if unread, err := st.CategoryUnread(ctx, "INBOX"); err != nil || len(unread) != len(mailcategory.All) || unread["primary"] != 0 {
+		t.Fatalf("empty inbox: %v %v", unread, err)
+	}
+	for i := 1; i <= 5; i++ {
+		appendTo(t, st, "INBOX", testMessage(i, "m"))
+	}
+	p, err := st.List(ctx, "INBOX", ListQuery{Page: 1, PageSize: 10})
+	if err != nil || len(p.Messages) != 5 {
+		t.Fatalf("list: %v %d", err, len(p.Messages))
+	}
+	u := func(i int) []uint32 { return []uint32{p.Messages[i].UID} }
+	set := func(uids []uint32, flags ...string) {
+		t.Helper()
+		if err := st.SetFlags(ctx, "INBOX", uids, flags, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(u(0), mailcategory.Promotions.Keyword())
+	set(u(1), strings.ToUpper(mailcategory.Social.Keyword()), mailcategory.Updates.Keyword())
+	set(u(2), mailcategory.Promotions.Keyword(), FlagSeen)
+	set(u(3), FlagSeen)
+	unread, err := st.CategoryUnread(ctx, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"primary": 1, "social": 1, "promotions": 1, "updates": 1, "forums": 0}
+	for k, v := range want {
+		if unread[k] != v {
+			t.Errorf("unread = %v, want %v", unread, want)
+			break
+		}
+	}
+}
+
 func TestIMAPStoreListThreads(t *testing.T) {
 	cfg := startIMAP(t)
 	st := dialTest(t, cfg)
