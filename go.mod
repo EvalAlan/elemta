@@ -27,7 +27,7 @@ require (
 	github.com/holidays/go-holidays v1.3.0
 	github.com/klauspost/compress v1.20.5
 	github.com/lib/pq v1.12.3
-	github.com/mattn/go-sqlite3 v1.14.53
+	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/miekg/dns v1.1.74
 	github.com/minio/minio-go/v7 v7.4.1
