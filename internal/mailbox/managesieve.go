@@ -34,12 +34,16 @@ const (
 )
 
 type sieveSession struct {
-	s       *Service
-	conn    net.Conn
-	r       *bufio.Reader
-	w       *bufio.Writer
-	tls     bool
-	account *Account
+	s         *Service
+	conn      net.Conn
+	r         *bufio.Reader
+	w         *bufio.Writer
+	tls       bool
+	account   *Account
+	user      string
+	password  string
+	public    bool
+	checkedAt time.Time
 }
 
 func (s *Service) serveManageSieve(ln net.Listener, tlsConfig *tls.Config) error {
@@ -117,12 +121,19 @@ func (ss *sieveSession) handle(ctx context.Context, cmd string, args []string, t
 		return false
 	case "UNAUTHENTICATE":
 		ss.account = nil
+		ss.user, ss.password = "", ""
+		ss.public = false
+		ss.checkedAt = time.Time{}
 		ss.ok("", "Signed out")
 		return false
 	}
 	if ss.account == nil {
 		ss.no("", "Sign in first")
 		return false
+	}
+	if !ss.recheckCredentials(ctx) {
+		ss.bye("Session access changed")
+		return true
 	}
 	acct := ss.account.ID
 	e := ss.s.engine
@@ -341,7 +352,24 @@ func (ss *sieveSession) authenticate(ctx context.Context, args []string) {
 		return
 	}
 	ss.account = &a
+	ss.user, ss.password = string(parts[1]), string(parts[2])
+	ss.public = public
+	ss.checkedAt = time.Now()
 	ss.ok("", "Signed in")
+}
+
+// Recheck on the next command after the interval. An idle connection cannot
+// perform an operation without crossing this check first.
+func (ss *sieveSession) recheckCredentials(ctx context.Context) bool {
+	if time.Since(ss.checkedAt) < ss.s.sieveRecheckInterval {
+		return true
+	}
+	a, err := ss.s.login(withLoginSource(ctx, "sieve"), ss.user, ss.password, ss.public, "", clientKey(ss.conn.RemoteAddr()))
+	if err != nil || a.ID != ss.account.ID || (a.Policy != nil && !a.Policy.Filters) {
+		return false
+	}
+	ss.checkedAt = time.Now()
+	return true
 }
 
 // readCommand reads one command line into words, with quoted strings and

@@ -93,7 +93,12 @@ type AuthHandler struct {
 	logger              *slog.Logger
 	msgLogger           *logging.MessageLogger
 	conn                net.Conn
+	authUsername        string
+	authPassword        string
+	lastValidated       time.Time
 }
+
+const smtpAuthRecheckInterval = 30 * time.Second
 
 // NewAuthHandler creates a new authentication handler
 func NewAuthHandler(session *Session, state *SessionState, authenticator Authenticator, conn net.Conn, logger *slog.Logger) *AuthHandler {
@@ -455,6 +460,8 @@ func (ah *AuthHandler) performAuthentication(ctx context.Context, username, pass
 
 	// Authentication successful
 	ah.state.SetAuthenticated(ctx, true, username)
+	ah.authUsername, ah.authPassword = username, password
+	ah.lastValidated = time.Now()
 	// The webmail's port carries its users from inside; it reports their
 	// sign-ins itself, from their own addresses.
 	if ah.session == nil || !ah.session.webmailSubmission {
@@ -505,6 +512,50 @@ func (ah *AuthHandler) performAuthentication(ctx context.Context, username, pass
 	}
 
 	return nil
+}
+
+// A revoked credential must stop authorizing new mail on an established
+// connection. The session keeps the submitted credential only until cleanup.
+func (ah *AuthHandler) recheckCredentials(ctx context.Context) error {
+	if ah == nil || !ah.state.IsAuthenticated() {
+		return nil
+	}
+	if ah.lastValidated.IsZero() {
+		ah.state.SetAuthenticated(ctx, false, "")
+		ah.clearCredential()
+		return fmt.Errorf("535 5.7.8 Authentication expired; reconnect")
+	}
+	if time.Since(ah.lastValidated) < smtpAuthRecheckInterval {
+		return nil
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if ah.session != nil && ah.session.webmailSubmission {
+		checkCtx = withWebmailSubmission(checkCtx)
+	}
+	var ok bool
+	var err error
+	if ca, supported := ah.authenticator.(clientAuthenticator); supported {
+		ok, err = ca.AuthenticateFrom(checkCtx, ah.authUsername, ah.authPassword, ah.clientIP())
+	} else {
+		ok, err = ah.authenticator.Authenticate(checkCtx, ah.authUsername, ah.authPassword)
+	}
+	if err != nil || !ok {
+		ah.state.SetAuthenticated(ctx, false, "")
+		ah.clearCredential()
+		ah.logger.WarnContext(ctx, "SMTP authentication changed during session", "temporary", err != nil)
+		if err != nil {
+			return fmt.Errorf("454 4.7.0 Authentication unavailable; reconnect")
+		}
+		return fmt.Errorf("535 5.7.8 Authentication expired; reconnect")
+	}
+	ah.lastValidated = time.Now()
+	return nil
+}
+
+func (ah *AuthHandler) clearCredential() {
+	ah.authUsername, ah.authPassword = "", ""
+	ah.lastValidated = time.Time{}
 }
 
 // setupRBACContext sets up RBAC context for the authenticated user
@@ -855,6 +906,7 @@ func (ah *AuthHandler) GetAuthMethodsString() string {
 
 // Cleanup performs cleanup of expired entries
 func (ah *AuthHandler) Cleanup(ctx context.Context) {
+	ah.clearCredential()
 	ah.securityManager.mu.Lock()
 	defer ah.securityManager.mu.Unlock()
 

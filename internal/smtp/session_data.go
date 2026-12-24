@@ -783,6 +783,13 @@ func (dh *DataHandler) processMessage(ctx context.Context, head []byte, size int
 		body = withPatchedHead(body, head, patched)
 	}
 
+	// A transaction can spend minutes receiving and scanning DATA after MAIL.
+	// Recheck before queuing so a credential revoked in that time cannot send it.
+	if dh.state.IsAuthenticated() && dh.session != nil && dh.session.authHandler != nil {
+		if err := dh.session.authHandler.recheckCredentials(ctx); err != nil {
+			return err
+		}
+	}
 	if err := dh.saveMessage(ctx, headerPrefix, body, metadata, dh.mayLaterSignFromHeader(head, metadata.From)); err != nil {
 		dh.logger.ErrorContext(ctx, "Failed to save message", "error", err)
 		return fmt.Errorf("451 4.3.0 Message processing failed")

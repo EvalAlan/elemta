@@ -14,7 +14,7 @@ func submissionMailCheck(t *testing.T, remoteIP string, cfg *Config, submission 
 	state := NewSessionState(slog.Default())
 	session := &Session{config: cfg, logger: slog.Default(), submission: submission, state: state}
 	ch := &CommandHandler{session: session, state: state, conn: conn, config: cfg, logger: slog.Default()}
-	return ch.checkSubmissionSender()
+	return ch.checkSubmissionSender(t.Context())
 }
 
 // On the submission port an anonymous client is refused at MAIL FROM unless
