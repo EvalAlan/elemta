@@ -50,10 +50,12 @@ type Service struct {
 	adminToken string
 	lmtp       *smtp.Server
 	sieve      sieveCache
-	tlsConfig  *tls.Config
-	http       *http.Server
-	dir        directoryCache
-	dirMail    directoryMail
+	// A short interval bounds access after a password or filter-policy change.
+	sieveRecheckInterval time.Duration
+	tlsConfig            *tls.Config
+	http                 *http.Server
+	dir                  directoryCache
+	dirMail              directoryMail
 	// push sends notifications to browsers (push.go); nil when off.
 	push *pusher
 	// dmarc reads the reports mailed to registered addresses (dmarc.go).
@@ -126,7 +128,7 @@ func newService(c Config, e *Engine, auth Authenticator, log *slog.Logger) (*Ser
 		log = slog.Default()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{receiveSlots: make(chan struct{}, c.Limits.MaxConcurrentBodies), cfg: c, engine: e, auth: auth, log: log, ctx: ctx, cancel: cancel, adminToken: os.Getenv(c.Admin.TokenEnv), abuse: abuse.New("mailbox", os.Getenv("VALKEY_ADDR"), log)}
+	s := &Service{receiveSlots: make(chan struct{}, c.Limits.MaxConcurrentBodies), cfg: c, engine: e, auth: auth, log: log, ctx: ctx, cancel: cancel, adminToken: os.Getenv(c.Admin.TokenEnv), abuse: abuse.New("mailbox", os.Getenv("VALKEY_ADDR"), log), sieveRecheckInterval: 30 * time.Second}
 	if !c.Push.Disabled {
 		s.push = newPusher(ctx, e, log)
 	}

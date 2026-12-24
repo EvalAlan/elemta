@@ -527,6 +527,9 @@ func (s *Session) Handle() error {
 				"stack", string(debug.Stack()),
 			)
 		}
+		if s.authHandler != nil {
+			s.authHandler.clearCredential()
+		}
 		close(s.done)
 	}()
 

@@ -233,7 +233,12 @@ func (ch *CommandHandler) HandleEHLO(ctx context.Context, args string) error {
 // checkSubmissionSender applies the submission port's rule: mail only from
 // someone who has logged in or is on a trusted network (allowed_relays).
 // Anonymous mail, including mail for local domains, belongs on the MX port.
-func (ch *CommandHandler) checkSubmissionSender() error {
+func (ch *CommandHandler) checkSubmissionSender(ctx context.Context) error {
+	if ch.state.IsAuthenticated() && ch.authHandler != nil {
+		if err := ch.authHandler.recheckCredentials(ctx); err != nil {
+			return err
+		}
+	}
 	if ch.session == nil || !ch.session.submission || ch.state.IsAuthenticated() {
 		return nil
 	}
@@ -259,7 +264,7 @@ func (ch *CommandHandler) HandleMAIL(ctx context.Context, args string) error {
 	if ch.config.Auth != nil && ch.config.Auth.Enabled && ch.config.Auth.Required && !ch.state.IsAuthenticated() {
 		return fmt.Errorf("530 5.7.0 Authentication required")
 	}
-	if err := ch.checkSubmissionSender(); err != nil {
+	if err := ch.checkSubmissionSender(ctx); err != nil {
 		return err
 	}
 

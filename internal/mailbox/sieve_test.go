@@ -131,6 +131,38 @@ func (r *sieveRig) install(script string) error {
 	return nil
 }
 
+func TestManageSieveRevokedAppPasswordEndsSession(t *testing.T) {
+	r := newSieveRig(t)
+	r.svc.sieveRecheckInterval = time.Nanosecond
+	ctx := context.Background()
+	item, password, err := r.e.CreateAppPassword(ctx, r.a.ID, "Filter editor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := webmail.ManageSieveDialer(r.sieve, "none", false)
+	conn, err := dial(ctx, r.a.Address, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.Put("review", `keep;`); err != nil {
+		t.Fatalf("initial upload: %v", err)
+	}
+	if err := r.e.DeleteAppPassword(ctx, r.a.ID, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := dial(ctx, r.a.Address, password); err == nil {
+		fresh.Close()
+		t.Fatal("revoked app password opened a new session")
+	}
+	if err := conn.Put("review", `discard;`); err == nil {
+		t.Fatal("established session changed a script after app password revocation")
+	}
+	if script, err := r.e.Script(ctx, r.a.ID, "review"); err != nil || script.Script != `keep;` {
+		t.Fatalf("script after refused upload = %q, %v", script.Script, err)
+	}
+}
+
 // deliver sends one message over LMTP and returns the recipient's status.
 func (r *sieveRig) deliver(from, envid, raw string) *smtp.SMTPError {
 	r.t.Helper()
