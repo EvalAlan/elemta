@@ -65,7 +65,7 @@ type WALObject struct {
 // SealFile writes the file at path to w, gzipped and encrypted to the age
 // recipient.
 func SealFile(w io.Writer, path, recipient string) error {
-	r, err := age.ParseX25519Recipient(strings.TrimSpace(recipient))
+	r, err := parseRecipient(recipient)
 	if err != nil {
 		return fmt.Errorf("offsite: age recipient: %w", err)
 	}

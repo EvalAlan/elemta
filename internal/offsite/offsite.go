@@ -78,6 +78,14 @@ func ConfigFromEnv() (Config, error) {
 	return c, nil
 }
 
+// parseRecipient reads the operator's age public key. X25519 is deprecated in
+// age 1.4 only because it isn't post-quantum. It stays accepted: servers are
+// already configured with these keys, and refusing one would stop their
+// backups.
+func parseRecipient(s string) (*age.X25519Recipient, error) {
+	return age.ParseX25519Recipient(strings.TrimSpace(s)) //nolint:staticcheck // SA1019: see above
+}
+
 // Seal writes dir, a backup directory, to w as a gzipped tar encrypted to
 // the age recipient. The tar holds the directory under its own name, so
 // opening it (age -d -i key | tar -xz) gives the same directory back.
@@ -90,7 +98,7 @@ func ConfigFromEnv() (Config, error) {
 // account's files. The process runs as root to read the backup, which is
 // what makes that worth guarding.
 func Seal(w io.Writer, dir, recipient string) error {
-	r, err := age.ParseX25519Recipient(strings.TrimSpace(recipient))
+	r, err := parseRecipient(recipient)
 	if err != nil {
 		return fmt.Errorf("offsite: age recipient: %w", err)
 	}
