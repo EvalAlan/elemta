@@ -4,28 +4,28 @@ go 1.26.12
 
 require (
 	blitiri.com.ar/go/spf v1.6.0
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/chromedp/cdproto v0.162.1
 	github.com/chromedp/chromedp v0.24.8
 	github.com/davecgh/go-spew v1.1.1
 	github.com/emersion/go-ical v0.0.0-20250609112844-439c63cef608
-	github.com/emersion/go-imap/v2 v2.0.0-beta.9
+	github.com/emersion/go-imap/v2 v2.0.0-beta.10.0.20261226175651-f2b43cabdf6f
 	github.com/emersion/go-message v0.18.2
 	github.com/emersion/go-msgauth v0.7.1
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
 	github.com/emersion/go-smtp v0.26.0
 	github.com/emersion/go-vcard v0.1.0
-	github.com/emersion/go-webdav v0.8.1
+	github.com/emersion/go-webdav v0.8.2
 	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/go-ldap/ldap/v3 v3.4.15
-	github.com/go-sql-driver/mysql v1.10.2
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/mux v1.8.1
 	github.com/holidays/go-holidays v1.3.0
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/lib/pq v1.12.3
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/microcosm-cc/bluemonday v1.0.27
